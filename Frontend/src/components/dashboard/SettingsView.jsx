@@ -22,11 +22,12 @@ import {
   FileText
 } from 'lucide-react';
 import { useSecurity } from '../../context/SecurityContext';
+import { isSupabaseConfigured } from '../../supabaseClient';
 
 export default function SettingsView() {
   const {
     user,
-    setUser,
+    updateProfile,
     socSettings,
     updateSocSettings,
     addSyslog,
@@ -100,7 +101,7 @@ export default function SettingsView() {
     addSyslog('WARN', 'auth_key', 'Master SOC API access token regenerated.');
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e?.preventDefault();
     if (activeTab !== 'profile' && !isAdmin()) {
       setSaveError(`ACCESS DENIED: Committing system-wide SOC defense rules requires Administrator privileges. Operator '${user?.name}' is restricted.`);
@@ -108,20 +109,26 @@ export default function SettingsView() {
       return;
     }
 
-    setUser(prev => ({
-      ...prev,
-      name: profileForm.name,
-      role: profileForm.role,
-      clearance: profileForm.clearance,
-      email: profileForm.email
-    }));
-
-    updateSocSettings({
-      ...defenseForm,
-      ...astForm,
-      ...alertsForm,
-      ...displayForm
-    });
+    if (activeTab === 'profile') {
+      const profileResult = await updateProfile(profileForm);
+      if (!profileResult?.success) {
+        setSaveError(`Profile update failed: ${profileResult?.reason || 'Unknown error'}`);
+        setTimeout(() => setSaveError(''), 4500);
+        return;
+      }
+    } else {
+      const settingsResult = await updateSocSettings({
+        ...defenseForm,
+        ...astForm,
+        ...alertsForm,
+        ...displayForm
+      });
+      if (!settingsResult?.success) {
+        setSaveError(`Configuration save failed: ${settingsResult?.reason || 'Unknown error'}`);
+        setTimeout(() => setSaveError(''), 4500);
+        return;
+      }
+    }
 
     setSaveStatus(true);
     setTimeout(() => setSaveStatus(false), 3000);
@@ -319,6 +326,7 @@ export default function SettingsView() {
                   <input
                     type="text"
                     value={profileForm.role}
+                    disabled={isSupabaseConfigured}
                     onChange={(e) => setProfileForm({ ...profileForm, role: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-lg bg-[#12161E] border border-slate-700 focus:border-cyan-400 text-white text-xs sm:text-sm font-semibold font-mono focus:outline-none"
                   />
@@ -328,6 +336,7 @@ export default function SettingsView() {
                   <label className="text-xs sm:text-sm text-slate-200 font-bold font-mono">Security Clearance</label>
                   <select
                     value={profileForm.clearance}
+                    disabled={isSupabaseConfigured}
                     onChange={(e) => setProfileForm({ ...profileForm, clearance: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-lg bg-[#12161E] border border-slate-700 focus:border-cyan-400 text-white text-xs sm:text-sm font-semibold font-mono focus:outline-none"
                   >
@@ -343,6 +352,7 @@ export default function SettingsView() {
                   <input
                     type="email"
                     value={profileForm.email}
+                    disabled={isSupabaseConfigured}
                     onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-lg bg-[#12161E] border border-slate-700 focus:border-cyan-400 text-white text-xs sm:text-sm font-semibold font-mono focus:outline-none"
                   />

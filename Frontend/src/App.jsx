@@ -11,9 +11,18 @@ import SettingsView from './components/dashboard/SettingsView';
 import SupportView from './components/dashboard/SupportView';
 import AuthModal from './components/dashboard/AuthModal';
 import { useSecurity, SecurityProvider } from './context/SecurityContext';
+import { isSupabaseConfigured } from './supabaseClient';
 
 function DashboardContent() {
-  const { activeTab, setActiveTab } = useSecurity();
+  const { activeTab, setActiveTab, user } = useSecurity();
+
+  if (isSupabaseConfigured && !user?.isLoggedIn) {
+    return (
+      <div className="h-screen bg-[#080A0E] text-slate-100">
+        <AuthModal />
+      </div>
+    );
+  }
 
   const renderActiveView = () => {
     switch (activeTab) {

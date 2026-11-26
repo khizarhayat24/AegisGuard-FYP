@@ -8,8 +8,48 @@ import {
   INITIAL_SYSLOGS,
   INITIAL_API_KEYS
 } from '../data/mockSecurityData';
+import { isSupabaseConfigured, supabase } from '../supabaseClient';
 
 const SecurityContext = createContext();
+const INITIAL_SOC_SETTINGS = {
+  autoQuarantine: true,
+  dpiLevel: 'Paranoid',
+  rateLimitThreshold: 2500,
+  bgpNullRoute: true,
+  honeyTokenTraps: true,
+  astSensitivity: 85,
+  multiAgentConsensus: 'strict',
+  obfuscationDecoder: true,
+  jailbreakDictSync: true,
+  siemWebhook: 'https://siem.internal.aegis/v1/stream',
+  syslogProtocol: 'TLS (Encrypted)',
+  audioAlarms: true,
+  scanlines: true,
+  telemetryPulseRate: 3,
+  defaultLandingTab: 'prompts-lab'
+};
+
+const toIncident = (row) => {
+  const occurredAt = new Date(row.occurred_at);
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    timestamp: occurredAt.toTimeString().slice(0, 8),
+    date: occurredAt.toISOString().slice(0, 10),
+    threat: row.threat,
+    category: row.category,
+    severity: row.severity,
+    sourceIP: row.source_ip,
+    country: row.country,
+    target: row.target,
+    port: row.port,
+    protocol: row.protocol,
+    status: row.status,
+    mitreId: row.mitre_id,
+    confidence: row.confidence,
+    packetPayload: row.packet_payload
+  };
+};
 
 export function SecurityProvider({ children }) {
   const [activeTab, setActiveTab] = useState(() => {
@@ -22,48 +62,146 @@ export function SecurityProvider({ children }) {
   const [activeTenant, setActiveTenant] = useState('all');
   const [apiKeys, setApiKeys] = useState(INITIAL_API_KEYS);
   const [metrics, setMetrics] = useState(INITIAL_METRICS);
-  const [incidents, setIncidents] = useState(INITIAL_INCIDENTS);
+  const [incidents, setIncidents] = useState(isSupabaseConfigured ? [] : INITIAL_INCIDENTS);
   const [defenseShields, setDefenseShields] = useState(INITIAL_DEFENSE_SHIELDS);
   const [trafficData, setTrafficData] = useState(HOURLY_TRAFFIC_DATA);
   const [syslogs, setSyslogs] = useState(INITIAL_SYSLOGS);
   const [selectedIncident, setSelectedIncident] = useState(null);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(isSupabaseConfigured);
   const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
   const [lockdownMode, setLockdownMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [user, setUser] = useState({
-    name: 'Administrator',
-    role: 'SYS_ROOT_01',
-    clearance: 'TS/SCI CYBER-OPS',
-    email: 'admin.root@aegis.defense.net',
-    avatar: 'AD',
-    tenantId: 'all',
-    isAdmin: true,
-    isLoggedIn: true
-  });
+  const [user, setUser] = useState(isSupabaseConfigured
+    ? {
+        name: 'Signed out',
+        role: 'Signed out',
+        clearance: '',
+        email: '',
+        avatar: 'NA',
+        tenantId: null,
+        isAdmin: false,
+        isLoggedIn: false
+      }
+    : {
+        name: 'Administrator',
+        role: 'SYS_ROOT_01',
+        clearance: 'TS/SCI CYBER-OPS',
+        email: 'admin.root@aegis.defense.net',
+        avatar: 'AD',
+        tenantId: 'all',
+        isAdmin: true,
+        isLoggedIn: true
+      });
   const [notifications, setNotifications] = useState([
     { id: 1, text: 'SYN Flood attack suppressed by Aegis Shield.', time: '2m ago', severity: 'Critical', read: false },
     { id: 2, text: 'HoneyToken touch detected in DMZ Decoy Hub.', time: '5m ago', severity: 'High', read: false },
     { id: 3, text: 'AI Model Sentinel v4.2 weights auto-updated.', time: '14m ago', severity: 'Info', read: true }
   ]);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
-  const [socSettings, setSocSettings] = useState({
-    autoQuarantine: true,
-    dpiLevel: 'Paranoid',
-    rateLimitThreshold: 2500,
-    bgpNullRoute: true,
-    honeyTokenTraps: true,
-    astSensitivity: 85,
-    multiAgentConsensus: 'strict',
-    obfuscationDecoder: true,
-    jailbreakDictSync: true,
-    siemWebhook: 'https://siem.internal.aegis/v1/stream',
-    syslogProtocol: 'TLS (Encrypted)',
-    audioAlarms: true,
-    scanlines: true,
-    telemetryPulseRate: 3,
-    defaultLandingTab: 'prompts-lab'
-  });
+  const [socSettings, setSocSettings] = useState(INITIAL_SOC_SETTINGS);
+
+  useEffect(() => {
+    if (!supabase) return undefined;
+
+    let isActive = true;
+    const loadUser = async (session) => {
+      if (!session?.user) {
+        if (isActive) {
+          setUser({
+            name: 'Signed out', role: 'Signed out', clearance: '', email: '',
+            avatar: 'NA', tenantId: null, isAdmin: false, isLoggedIn: false
+          });
+          setActiveTenant('all');
+          setIsAuthModalOpen(true);
+        }
+        return;
+      }
+
+      const { data: profile, error } = await supabase
+        .from('profiles')
+        .select('display_name, role, tenant_id')
+        .eq('id', session.user.id)
+        .maybeSingle();
+
+      if (!isActive || error || !profile) return;
+
+      const profileIsAdmin = ['SYS_ROOT_01', 'ADMINISTRATOR', 'LEAD SECOPS ARCHITECT']
+        .includes((profile.role || '').toUpperCase());
+      const displayName = profile.display_name || session.user.email || 'Operator';
+      setUser({
+        id: session.user.id,
+        name: displayName,
+        role: profile.role,
+        clearance: profileIsAdmin ? 'TS/SCI CYBER-OPS' : 'READ-ONLY AUDIT',
+        email: session.user.email || '',
+        avatar: displayName.split(' ').map(part => part[0]).join('').slice(0, 2).toUpperCase(),
+        tenantId: profile.tenant_id,
+        isAdmin: profileIsAdmin,
+        isLoggedIn: true
+      });
+      setActiveTenant(profileIsAdmin ? 'all' : profile.tenant_id);
+      setIsAuthModalOpen(false);
+    };
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setTimeout(() => { void loadUser(session); }, 0);
+    });
+    void supabase.auth.getSession().then(({ data }) => loadUser(data.session));
+
+    return () => {
+      isActive = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!supabase || !user?.isLoggedIn) return undefined;
+
+    let isActive = true;
+    const loadIncidents = async () => {
+      let query = supabase
+        .from('incidents')
+        .select('*')
+        .is('archived_at', null)
+        .order('occurred_at', { ascending: false })
+        .limit(100);
+
+      if (user.isAdmin && activeTenant !== 'all') {
+        query = query.eq('tenant_id', activeTenant);
+      } else if (!user.isAdmin) {
+        query = query.eq('tenant_id', user.tenantId);
+      }
+
+      const { data, error } = await query;
+      if (isActive && !error && data) setIncidents(data.map(toIncident));
+    };
+
+    void loadIncidents();
+    return () => { isActive = false; };
+  }, [activeTenant, user?.id, user?.isLoggedIn, user?.isAdmin, user?.tenantId]);
+
+  useEffect(() => {
+    if (!supabase || !user?.isLoggedIn) return undefined;
+
+    let isActive = true;
+    const scopeKey = user.isAdmin
+      ? (activeTenant === 'all' ? 'global' : activeTenant)
+      : user.tenantId;
+    if (!scopeKey) return undefined;
+
+    supabase
+      .from('tenant_settings')
+      .select('settings')
+      .eq('scope_key', scopeKey)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (isActive && !error) {
+          setSocSettings({ ...INITIAL_SOC_SETTINGS, ...(data?.settings || {}) });
+        }
+      });
+
+    return () => { isActive = false; };
+  }, [activeTenant, user?.id, user?.isLoggedIn, user?.isAdmin, user?.tenantId]);
 
   const markAllNotificationsRead = () => {
     setNotifications(prev => prev.map(n => ({ ...n, read: true })));
@@ -78,20 +216,56 @@ export function SecurityProvider({ children }) {
   };
 
   const logout = () => {
+    if (supabase) void supabase.auth.signOut();
     setUser(prev => ({ ...prev, isLoggedIn: false }));
     addSyslog('WARN', 'auth_gate', `Operator session '${user.name}' [${user.role}] terminated. Terminal locked.`);
     setIsAuthModalOpen(true);
     setAuthMode('login');
   };
 
-  const updateSocSettings = (newSettings) => {
-    setSocSettings(prev => ({ ...prev, ...newSettings }));
+  const updateSocSettings = async (newSettings) => {
+    const nextSettings = { ...socSettings, ...newSettings };
+    setSocSettings(nextSettings);
+    if (supabase && user?.isLoggedIn) {
+      const scopeKey = user.isAdmin
+        ? (activeTenant === 'all' ? 'global' : activeTenant)
+        : user.tenantId;
+      const { error } = await supabase.from('tenant_settings').upsert({
+        scope_key: scopeKey,
+        tenant_id: scopeKey === 'global' ? null : scopeKey,
+        settings: nextSettings,
+        updated_by: user.id
+      }, { onConflict: 'scope_key' });
+      if (error) return { success: false, reason: error.message };
+    }
     addSyslog('INFO', 'soc_config', 'SOC system configuration updated and committed.');
+    return { success: true };
+  };
+
+  const updateProfile = async (profile) => {
+    const displayName = profile.name?.trim();
+    if (supabase && user?.isLoggedIn) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ display_name: displayName })
+        .eq('id', user.id);
+      if (error) return { success: false, reason: error.message };
+      setUser(prev => ({
+        ...prev,
+        name: displayName,
+        avatar: displayName.split(' ').map(part => part[0]).join('').slice(0, 2).toUpperCase()
+      }));
+      return { success: true };
+    }
+
+    setUser(prev => ({ ...prev, ...profile }));
+    return { success: true };
   };
 
   // RBAC Access Control validator: checks if user has Administrator rights
   const isAdmin = (targetUser = user) => {
     if (!targetUser) return false;
+    if (isSupabaseConfigured) return targetUser.isAdmin === true;
     if (targetUser.isAdmin === true) return true;
     const role = (targetUser.role || '').toUpperCase();
     const name = (targetUser.name || '').toUpperCase();
@@ -247,6 +421,9 @@ export function SecurityProvider({ children }) {
       setIncidents(prev =>
         prev.map(inc => inc.sourceIP === ip ? { ...inc, status: 'Blocked (BGP)' } : inc)
       );
+      if (supabase && user?.isLoggedIn) {
+        void supabase.from('incidents').update({ status: 'Blocked (BGP)' }).eq('source_ip', ip);
+      }
       addSyslog('WARN', 'bgp_firewall', `Manual null-route enforced on host ${ip}`);
       setMetrics(m => ({ ...m, totalThreatsBlocked: m.totalThreatsBlocked + 1 }));
     });
@@ -255,6 +432,9 @@ export function SecurityProvider({ children }) {
   // Dismiss an incident
   const dismissIncident = (id) => {
     setIncidents(prev => prev.filter(inc => inc.id !== id));
+    if (supabase && user?.isLoggedIn) {
+      void supabase.from('incidents').update({ archived_at: new Date().toISOString() }).eq('id', id);
+    }
     addSyslog('INFO', 'soc_triage', `Incident ${id} triaged and archived.`);
   };
 
@@ -475,12 +655,13 @@ export function SecurityProvider({ children }) {
     const timeStr = now.toTimeString().split(' ')[0];
     const newIncId = 'INC-' + Math.floor(Math.random() * 9000 + 1000);
 
+    const occurredAt = now.toISOString();
     const newIncident = {
       id: newIncId,
       tenantId: targetTenantId,
       tenantName: targetTenantObj.name,
       timestamp: timeStr,
-      date: '2026-10-30',
+      date: occurredAt.slice(0, 10),
       threat: pick.threat,
       category: pick.category,
       severity: pick.severity,
@@ -500,6 +681,26 @@ export function SecurityProvider({ children }) {
     };
 
     setIncidents(prev => [newIncident, ...prev]);
+    if (supabase && user?.isLoggedIn) {
+      void supabase.from('incidents').insert({
+        id: newIncId,
+        tenant_id: targetTenantId,
+        occurred_at: occurredAt,
+        threat: pick.threat,
+        category: pick.category,
+        severity: pick.severity,
+        source_ip: pick.ip,
+        country: pick.country,
+        target: pick.target,
+        port: newIncident.port,
+        protocol: pick.proto,
+        status: newIncident.status,
+        mitre_id: pick.mitre,
+        confidence: newIncident.confidence,
+        packet_payload: newIncident.packetPayload,
+        created_by: user.id
+      });
+    }
     setMetrics(m => ({
       ...m,
       totalThreatsBlocked: m.totalThreatsBlocked + 1,
@@ -585,6 +786,7 @@ export function SecurityProvider({ children }) {
       logout,
       socSettings,
       updateSocSettings,
+      updateProfile,
       apiKeys,
       generateApiKey,
       revokeApiKey,

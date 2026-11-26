@@ -26,6 +26,7 @@ import {
   X
 } from 'lucide-react';
 import { useSecurity } from '../../context/SecurityContext';
+import { isSupabaseConfigured } from '../../supabaseClient';
 
 export default function APIIntegrationView() {
   const {
@@ -246,6 +247,11 @@ export async function inspectPrompt(userInput: string): Promise<boolean> {
 
   return (
     <div className="space-y-4 font-mono text-xs select-none">
+      {isSupabaseConfigured && (
+        <div className="rounded-lg border border-amber-700/70 bg-amber-950/40 px-4 py-3 text-amber-200">
+          API key controls in this view are demo-only. No real API credentials are stored or issued.
+        </div>
+      )}
       
       {/* View Header with Context Badge */}
       <div className="p-4 rounded-xl bg-[#0D0F14] border border-cyber-border shadow-cyber-card flex flex-col md:flex-row md:items-center justify-between gap-3">
