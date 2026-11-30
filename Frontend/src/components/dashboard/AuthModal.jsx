@@ -7,8 +7,11 @@ import {
   KeyRound,
   X,
   CheckCircle,
+  Circle,
   AlertTriangle,
-  ArrowRight
+  ArrowRight,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { useSecurity } from '../../context/SecurityContext';
 import { isSupabaseConfigured, supabase } from '../../supabaseClient';
@@ -30,12 +33,39 @@ export default function AuthModal() {
   const [successMsg, setSuccessMsg] = useState('');
   const [authError, setAuthError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
+
+  const passwordRequirements = [
+    { label: 'At least 12 characters', met: password.length >= 12 },
+    { label: 'One uppercase letter', met: /[A-Z]/.test(password) },
+    { label: 'One lowercase letter', met: /[a-z]/.test(password) },
+    { label: 'One number', met: /\d/.test(password) },
+    { label: 'One special character', met: /[^A-Za-z0-9]/.test(password) }
+  ];
+  const passwordStrength = passwordRequirements.filter(({ met }) => met).length;
+  const strengthLabel = password.length === 0
+    ? 'Not set'
+    : passwordStrength <= 2
+    ? 'Weak'
+    : passwordStrength < passwordRequirements.length
+    ? 'Fair'
+    : 'Strong';
+  const strengthColor = passwordStrength <= 2
+    ? 'bg-rose-500'
+    : passwordStrength < passwordRequirements.length
+    ? 'bg-amber-400'
+    : 'bg-emerald-400';
 
   if (!isAuthModalOpen) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
+
+    if (authMode === 'register' && passwordRequirements.some(({ met }) => !met)) {
+      setAuthError('Use at least 12 characters with uppercase and lowercase letters, a number, and a special character.');
+      return;
+    }
 
     if (isSupabaseConfigured) {
       setIsSubmitting(true);
@@ -221,14 +251,59 @@ export default function AuthModal() {
             <div className="relative">
               <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
               <input
-                type="password"
+                type={isPasswordVisible ? 'text' : 'password'}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••••••"
-                className="w-full pl-9 pr-3 py-2 rounded-lg bg-cyber-surface border border-cyber-border focus:border-cyan-500 text-slate-200 focus:outline-none"
+                autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                className="w-full pl-9 pr-10 py-2 rounded-lg bg-cyber-surface border border-cyber-border focus:border-cyan-500 text-slate-200 focus:outline-none"
               />
+              <button
+                type="button"
+                onClick={() => setIsPasswordVisible((visible) => !visible)}
+                aria-label={isPasswordVisible ? 'Hide password' : 'Show password'}
+                aria-pressed={isPasswordVisible}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-cyan-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 rounded"
+              >
+                {isPasswordVisible
+                  ? <EyeOff className="w-4 h-4" aria-hidden="true" />
+                  : <Eye className="w-4 h-4" aria-hidden="true" />}
+              </button>
             </div>
+            {authMode === 'register' && (
+              <div className="mt-2 space-y-2" aria-live="polite">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-400">Password strength</span>
+                  <span className={passwordStrength === passwordRequirements.length ? 'text-emerald-400' : passwordStrength > 2 ? 'text-amber-300' : 'text-rose-300'}>
+                    {strengthLabel}
+                  </span>
+                </div>
+                <div
+                  className="h-1.5 w-full overflow-hidden rounded-full bg-cyber-darkest"
+                  role="progressbar"
+                  aria-label="Password strength"
+                  aria-valuemin={0}
+                  aria-valuemax={passwordRequirements.length}
+                  aria-valuenow={passwordStrength}
+                >
+                  <div
+                    className={`h-full transition-all ${strengthColor}`}
+                    style={{ width: `${(passwordStrength / passwordRequirements.length) * 100}%` }}
+                  />
+                </div>
+                <ul className="grid grid-cols-1 gap-1 text-[10px] text-slate-400 sm:grid-cols-2">
+                  {passwordRequirements.map(({ label, met }) => (
+                    <li key={label} className={`flex items-center gap-1.5 ${met ? 'text-emerald-400' : ''}`}>
+                      {met
+                        ? <CheckCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        : <Circle className="h-3 w-3 shrink-0" aria-hidden="true" />}
+                      {label}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
 
           {isSupabaseConfigured ? (
